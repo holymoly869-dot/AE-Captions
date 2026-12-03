@@ -1,0 +1,75 @@
+name: Build APK from aecaptions.zip
+
+on:
+  push:
+    paths:
+      - 'aecaptions.zip'
+      - '.github/workflows/build.yml'
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repo
+        uses: actions/checkout@v4
+
+      - name: Check the zip
+        run: |
+          if [ ! -f aecaptions.zip ]; then
+            echo "::error::aecaptions.zip was not found in the repo root. Upload it next to the .github folder."
+            exit 1
+          fi
+          if ! unzip -tq aecaptions.zip; then
+            echo "::error::aecaptions.zip is damaged or not a valid zip file."
+            exit 1
+          fi
+          echo "Zip contents:"
+          unzip -l aecaptions.zip
+
+      - name: Unzip into build_src
+        run: |
+          rm -rf build_src
+          mkdir build_src
+          unzip -q aecaptions.zip -d build_src -x "__MACOSX/*"
+
+      - name: Find the Android project inside the zip
+        run: |
+          SETTINGS=$(find build_src \( -name settings.gradle.kts -o -name settings.gradle \) | head -n 1)
+          if [ -z "$SETTINGS" ]; then
+            echo "::error::No settings.gradle.kts found in the zip. The zip must contain the whole project."
+            exit 1
+          fi
+          ROOT=$(dirname "$SETTINGS")
+          echo "Project root: $ROOT"
+          echo "PROJECT_ROOT=$ROOT" >> "$GITHUB_ENV"
+
+      - name: Set up Java 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.7'
+
+      - name: Build debug APK
+        working-directory: ${{ env.PROJECT_ROOT }}
+        run: gradle assembleDebug --no-daemon
+
+      - name: Upload APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: aecaptions-debug-apk
+          path: ${{ env.PROJECT_ROOT }}/app/build/outputs/apk/debug/app-debug.apk
+          if-no-files-found: error
+
+      - name: Upload build reports (only if the build failed)
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: build-reports
+          path: ${{ env.PROJECT_ROOT }}/app/build/reports
+          if-no-files-found: ignore
